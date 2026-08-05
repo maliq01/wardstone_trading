@@ -1,0 +1,1014 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wardstone Trading - Professional Order Flow</title>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="app.css">
+  <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <!-- AUTH GATE: shown until a Supabase session is confirmed. Same Supabase
+       project + auth system as Portfolio Desk, so one account works on both. -->
+  <div id="authGate" class="auth-gate">
+    <div class="auth-box">
+      <div class="auth-logo">WARDSTONE <span>TRADING</span></div>
+
+      <div id="authLoginPanel" class="auth-panel">
+        <h2>Sign In</h2>
+        <div class="field">
+          <label>Email</label>
+          <input type="email" id="auth-email" placeholder="you@example.com">
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input type="password" id="auth-password" placeholder="••••••••">
+        </div>
+        <p class="auth-error" id="auth-error"></p>
+        <button class="btn-primary" id="auth-signin-btn" onclick="handleSignIn()">Sign In</button>
+        <button class="btn-google" id="auth-google-btn" onclick="handleGoogleLogin()">Continue with Google</button>
+        <button class="btn-link" id="auth-magic-btn" onclick="handleMagicLink()">Email me a magic link instead</button>
+        <div class="auth-switch">
+          <button class="btn-link" onclick="showSignupPanel()">Need an account? Sign up</button>
+          <button class="btn-link" onclick="showForgotPanel()">Forgot password?</button>
+        </div>
+      </div>
+
+      <div id="authSignupPanel" class="auth-panel hidden">
+        <h2>Create Account</h2>
+        <div class="field">
+          <label>Email</label>
+          <input type="email" id="signup-email" placeholder="you@example.com">
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input type="password" id="signup-password" placeholder="At least 6 characters">
+        </div>
+        <p class="auth-error" id="signup-error"></p>
+        <button class="btn-primary" id="auth-signup-btn" onclick="handleSignUp()">Sign Up</button>
+        <div class="auth-switch">
+          <button class="btn-link" onclick="showLoginPanel()">Already have an account? Sign in</button>
+        </div>
+      </div>
+
+      <div id="authForgotPanel" class="auth-panel hidden">
+        <h2>Reset Password</h2>
+        <div class="field">
+          <label>Email</label>
+          <input type="email" id="forgot-email" placeholder="you@example.com">
+        </div>
+        <p class="auth-error" id="forgot-error"></p>
+        <button class="btn-primary" id="forgot-send-btn" onclick="handleForgotPassword()">Send Reset Link</button>
+        <div class="auth-switch">
+          <button class="btn-link" onclick="showLoginPanel()">Back to sign in</button>
+        </div>
+      </div>
+
+      <div id="authResetPanel" class="auth-panel hidden">
+        <h2>Set New Password</h2>
+        <div class="field">
+          <label>New Password</label>
+          <input type="password" id="reset-password" placeholder="At least 6 characters">
+        </div>
+        <p class="auth-error" id="reset-error"></p>
+        <button class="btn-primary" id="reset-save-btn" onclick="handlePasswordReset()">Save Password</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="app" class="hidden">
+
+    <!-- ============================================
+         PERSISTENT TOP BAR
+         Always visible: logo, connection status, market
+         status, paper/real mode, equity, today's P&L,
+         notifications, account menu.
+    ============================================ -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="logo">WARDSTONE <span>TRADING</span></div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="status-pill disconnected" id="statusPill" title="Live market data connection">● OFFLINE</div>
+        <div class="status-pill market-open" id="marketStatusPill" title="Market open/closed status for the selected instrument">MARKET OPEN</div>
+        <div class="mode-toggle" id="modeToggle" title="Which book you're viewing">
+          <button class="mode-btn active" data-mode="paper">PAPER</button>
+          <button class="mode-btn" data-mode="real">REAL</button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="stat-box">
+          <div class="stat-label">EQUITY</div>
+          <div class="stat-value" id="topEquity">$10,000.00</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">TODAY P&amp;L</div>
+          <div class="stat-value" id="topTodayPnL">$0.00</div>
+        </div>
+        <button class="icon-btn" id="notifBtn" title="Notifications">🔔</button>
+        <div class="user-menu">
+          <button class="icon-btn" id="userMenuBtn" onclick="toggleUserMenu()" title="Account">👤</button>
+          <div class="user-dropdown hidden" id="userDropdown">
+            <div class="user-email" id="userEmailDisplay">—</div>
+            <button class="btn-link" onclick="goToTab('settings')">Settings</button>
+            <button class="btn-link" onclick="handleSignOut()">Sign Out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ============================================
+         PRIMARY NAVIGATION
+    ============================================ -->
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="markets">MARKETS</button>
+      <button class="tab-btn" data-tab="positions">POSITIONS</button>
+      <button class="tab-btn" data-tab="journal">JOURNAL (<span id="journalCount">0</span>)</button>
+      <button class="tab-btn" data-tab="analytics">ANALYTICS</button>
+      <button class="tab-btn" data-tab="settings">SETTINGS</button>
+    </div>
+
+    <div class="content">
+
+      <!-- ============================================
+           1. MARKETS — the live trading terminal
+      ============================================ -->
+      <div id="tab-markets" class="tab-content active">
+        <div class="markets-layout">
+
+          <!-- MAIN: instrument + timeframe + chart -->
+          <div class="markets-main">
+            <div class="section chart-section">
+              <div class="chart-toolbar">
+                <div class="instrument-selector-wrap">
+                  <button type="button" class="instrument-btn" id="instrumentBtn">
+                    <span id="instrumentBtnLabel">BTC/USD</span>
+                    <span class="instrument-btn-arrow">▾</span>
+                  </button>
+                  <div class="instrument-panel hidden" id="instrumentPanel">
+                    <input type="text" id="instrumentSearch" class="instrument-search" placeholder="Search instrument...">
+                    <div class="instrument-class-filter" id="instrumentClassFilter">
+                      <button type="button" class="class-filter-btn active" data-class="all">All</button>
+                      <button type="button" class="class-filter-btn" data-class="crypto">Crypto</button>
+                      <button type="button" class="class-filter-btn" data-class="forex">Forex</button>
+                      <button type="button" class="class-filter-btn" data-class="metals">Metals</button>
+                    </div>
+                    <div class="instrument-list" id="instrumentList"></div>
+                  </div>
+                </div>
+                <div class="timeframe-toggle" id="timeframeToggle">
+                  <button class="btn-tf active" data-tf="1m">1m</button>
+                  <button class="btn-tf" data-tf="5m">5m</button>
+                  <button class="btn-tf" data-tf="15m">15m</button>
+                  <button class="btn-tf" data-tf="1h">1h</button>
+                  <button class="btn-tf" data-tf="4h">4h</button>
+                  <button class="btn-tf" data-tf="1d">1D</button>
+                </div>
+              </div>
+              <div class="book-header">
+                <h3 id="chartSymbolLabel">BTCUSDT</h3>
+                <div class="market-price-block">
+                  <div class="book-price" id="chartPrice">--</div>
+                  <div class="price-change" id="chartChange">--</div>
+                </div>
+              </div>
+              <div class="chart-canvas-wrap">
+                <div id="priceChart" style="height: 320px; padding: 0 4px 8px 4px;"></div>
+                <div id="chartLoading" class="chart-overlay hidden">
+                  <div class="spinner"></div>
+                  Loading chart...
+                </div>
+                <div id="chartUnavailable" class="chart-overlay hidden">
+                  <div class="chart-overlay-icon">📡</div>
+                  <div>Live data source unavailable for this instrument yet.</div>
+                  <div class="text-dim text-xs">Chart and order book will activate once a forex/metals data provider is connected.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SIDE: order book / DOM + market info -->
+          <div class="markets-side">
+            <div class="section order-book-section">
+              <div class="book-header">
+                <h3>ORDER BOOK / DOM</h3>
+              </div>
+              <div class="order-book-body" id="domBook">
+                <div class="loading-block">
+                  <div class="spinner"></div>
+                  Connecting to Binance...
+                </div>
+              </div>
+            </div>
+
+            <div class="section">
+              <h2>MARKET INFO</h2>
+              <div class="stat-row">
+                <span class="stat-label">Bid</span>
+                <span class="stat-value" id="infoBid">--</span>
+              </div>
+              <div class="stat-row">
+                <span class="stat-label">Ask</span>
+                <span class="stat-value" id="infoAsk">--</span>
+              </div>
+              <div class="stat-row">
+                <span class="stat-label">24h High</span>
+                <span class="stat-value" id="info24hHigh">--</span>
+              </div>
+              <div class="stat-row">
+                <span class="stat-label">24h Low</span>
+                <span class="stat-value" id="info24hLow">--</span>
+              </div>
+              <div class="stat-row">
+                <span class="stat-label">24h Volume</span>
+                <span class="stat-value" id="info24hVolume">--</span>
+              </div>
+              <div class="stat-row">
+                <span class="stat-label">24h Change</span>
+                <span class="stat-value" id="info24hChange">--</span>
+              </div>
+            </div>
+
+            <!-- ============================================
+                 PAPER TRADE — merged entry point
+                 One tab, two ways in: EXECUTE NOW (live-monitored,
+                 same engine as before) or ALREADY CLOSED (a lightweight
+                 replacement for the old separate LOG TRADE form — for
+                 something you already traded elsewhere, e.g. on your
+                 MT5 demo terminal directly). Both paths always capture
+                 the full strategy/confluence/psychology context below,
+                 and both always write as type='paper' — real trades
+                 only ever enter the journal via broker sync + Add
+                 Review, never through manual entry, so there's no way
+                 to accidentally create a duplicate real trade.
+            ============================================ -->
+            <div class="section">
+              <h2>⚡ PAPER TRADE</h2>
+
+              <div class="btn-group" style="margin-bottom: 16px;">
+                <button type="button" class="pt-dir-btn pt-dir-buy active" id="entryModeLiveBtn" onclick="setEntryMode('live')">EXECUTE NOW (LIVE)</button>
+                <button type="button" class="pt-dir-btn pt-dir-sell" id="entryModeClosedBtn" onclick="setEntryMode('closed')">ALREADY CLOSED</button>
+              </div>
+
+              <div id="executionStatus" class="pt-status hidden"></div>
+
+              <!-- LIVE: app watches the price and auto-closes on SL/TP -->
+              <div id="liveEntryFields">
+                <div class="field">
+                  <label>Direction</label>
+                  <div class="btn-group">
+                    <button type="button" class="pt-dir-btn pt-dir-buy active" id="execDirBuy" onclick="ptSetDirection('BUY')">LONG</button>
+                    <button type="button" class="pt-dir-btn pt-dir-sell" id="execDirSell" onclick="ptSetDirection('SELL')">SHORT</button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>Entry Price</label>
+                  <div class="pt-input-group">
+                    <input type="number" id="execEntryPrice" step="0.0001" placeholder="0.00">
+                    <button type="button" class="pt-market-btn" onclick="ptSetEntryToMarket()">Market</button>
+                  </div>
+                </div>
+
+                <div class="form-row">
+                  <div class="field">
+                    <label>Quantity</label>
+                    <input type="number" id="execQuantity" step="0.0001" value="0.05">
+                  </div>
+                  <div class="field">
+                    <label>&nbsp;</label>
+                    <div class="pt-instrument-echo" id="execInstrumentEcho">BTC/USD</div>
+                  </div>
+                </div>
+
+                <div class="form-row">
+                  <div class="field">
+                    <label>Stop Loss</label>
+                    <input type="number" id="execStopLoss" step="0.0001" placeholder="0.00">
+                  </div>
+                  <div class="field">
+                    <label>Take Profit</label>
+                    <input type="number" id="execTakeProfit" step="0.0001" placeholder="0.00">
+                  </div>
+                </div>
+
+                <div class="pt-risk-box">
+                  <div class="pt-risk-row"><span>Risk Amount</span><span id="execRiskAmount">$0.00</span></div>
+                  <div class="pt-risk-row"><span>Risk %</span><span id="execRiskPercent">0.00%</span></div>
+                  <div class="pt-risk-row"><span>Potential Reward</span><span class="text-success" id="execRewardAmount">$0.00</span></div>
+                  <div class="pt-risk-row"><span>Risk / Reward</span><span id="execRRRatio">0:1</span></div>
+                </div>
+
+                <div class="pt-summary">
+                  <div class="pt-summary-row"><span>Instrument</span><span id="execSummaryInstrument">—</span></div>
+                  <div class="pt-summary-row"><span>Direction</span><span id="execSummaryDirection">LONG</span></div>
+                  <div class="pt-summary-row"><span>Entry</span><span id="execSummaryEntry">$—</span></div>
+                  <div class="pt-summary-row"><span>Stop Loss</span><span id="execSummarySL">$—</span></div>
+                  <div class="pt-summary-row"><span>Take Profit</span><span id="execSummaryTP">$—</span></div>
+                  <div class="pt-summary-row"><span>Size</span><span id="execSummarySize">—</span></div>
+                </div>
+              </div>
+
+              <!-- ALREADY CLOSED: a trade you already know the outcome of
+                   (e.g. taken on your MT5 demo terminal directly) -->
+              <div id="closedEntryFields" class="hidden">
+                <div class="form-row">
+                  <div class="field">
+                    <label>Date</label>
+                    <input type="date" id="closeDate">
+                  </div>
+                  <div class="field">
+                    <label>Instrument</label>
+                    <input type="text" id="closeInstrument" placeholder="EURUSD, BTCUSDT...">
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>Direction</label>
+                  <div class="btn-group">
+                    <button type="button" class="pt-dir-btn pt-dir-buy active" id="closeDirBuy" onclick="closeSetDirection('BUY')">LONG</button>
+                    <button type="button" class="pt-dir-btn pt-dir-sell" id="closeDirSell" onclick="closeSetDirection('SELL')">SHORT</button>
+                  </div>
+                </div>
+
+                <div class="form-row-3">
+                  <div class="field">
+                    <label>Entry Price</label>
+                    <input type="number" id="closeEntry" step="0.0001" placeholder="0.00">
+                  </div>
+                  <div class="field">
+                    <label>Stop Loss</label>
+                    <input type="number" id="closeStop" step="0.0001" placeholder="0.00">
+                  </div>
+                  <div class="field">
+                    <label>Exit Price</label>
+                    <input type="number" id="closeExit" step="0.0001" placeholder="0.00">
+                  </div>
+                </div>
+
+                <div class="form-row-3">
+                  <div class="field">
+                    <label>Quantity</label>
+                    <input type="number" id="closeQuantity" step="0.01" value="1">
+                  </div>
+                  <div class="field">
+                    <label>Fees/Commission</label>
+                    <input type="number" id="closeFees" step="0.01" value="0">
+                  </div>
+                  <div class="field">
+                    <label>Account Size (for risk %)</label>
+                    <input type="number" id="closeAccountSize" placeholder="Optional">
+                  </div>
+                </div>
+              </div>
+
+              <!-- SHARED CONTEXT — captured for both entry modes, so
+                   every paper trade (live or already-closed) ends up
+                   with the same full journal detail -->
+              <h3 class="checklist-title">Strategy &amp; Setup</h3>
+              <div class="form-row-3">
+                <div class="field">
+                  <label>Strategy</label>
+                  <input type="text" id="tradeStrategy" placeholder="e.g., Scalp, Swing, Breakout">
+                </div>
+                <div class="field">
+                  <label>Setup</label>
+                  <input type="text" id="tradeSetup" placeholder="e.g., Higher High Pullback">
+                </div>
+                <div class="field">
+                  <label>Timeframe</label>
+                  <input type="text" id="tradeTimeframe" placeholder="e.g., 1h, 15m, 4h">
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label>Market Session</label>
+                  <input type="text" id="tradeMarketSession" placeholder="e.g., London, New York, Asian">
+                </div>
+                <div class="field">
+                  <label>Entry Reason</label>
+                  <input type="text" id="tradeEntryReason" placeholder="Why you entered...">
+                </div>
+              </div>
+
+              <h3 class="checklist-title">Confluence Factors</h3>
+              <div class="checklist">
+                <label><input type="checkbox" class="confluence-tag" value="Liquidity Sweep"> Liquidity Sweep</label>
+                <label><input type="checkbox" class="confluence-tag" value="FVG"> FVG</label>
+                <label><input type="checkbox" class="confluence-tag" value="Order Flow"> Order Flow</label>
+                <label><input type="checkbox" class="confluence-tag" value="Delta Confirmation"> Delta Confirmation</label>
+                <label><input type="checkbox" class="confluence-tag" value="Support/Resistance"> Support/Resistance</label>
+                <label><input type="checkbox" class="confluence-tag" value="Breakout"> Breakout</label>
+                <label><input type="checkbox" class="confluence-tag" value="Trend Continuation"> Trend Continuation</label>
+                <label><input type="checkbox" class="confluence-tag" value="Reversal"> Reversal</label>
+                <label><input type="checkbox" class="confluence-tag" value="Volume Confirmation"> Volume Confirmation</label>
+                <label><input type="checkbox" class="confluence-tag" value="Other"> Other</label>
+              </div>
+
+              <h3 class="checklist-title">Psychology &amp; Discipline</h3>
+              <div class="form-row-3">
+                <div class="field">
+                  <label>Emotion Before</label>
+                  <select id="tradeEmotionBefore">
+                    <option value="Calm">Calm</option>
+                    <option value="Confident" selected>Confident</option>
+                    <option value="Uncertain">Uncertain</option>
+                    <option value="Fearful">Fearful</option>
+                    <option value="FOMO">FOMO</option>
+                    <option value="Revenge">Revenge</option>
+                    <option value="Overconfident">Overconfident</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Emotion During</label>
+                  <select id="tradeEmotionDuring">
+                    <option value="Calm" selected>Calm</option>
+                    <option value="Anxious">Anxious</option>
+                    <option value="Impatient">Impatient</option>
+                    <option value="Fearful">Fearful</option>
+                    <option value="Greedy">Greedy</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Emotion After</label>
+                  <select id="tradeEmotionAfter">
+                    <option value="Satisfied" selected>Satisfied</option>
+                    <option value="Frustrated">Frustrated</option>
+                    <option value="Regretful">Regretful</option>
+                    <option value="Angry">Angry</option>
+                    <option value="Neutral">Neutral</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label>Confidence Score (1-10)</label>
+                  <input type="number" id="tradeConfidence" min="1" max="10" value="5">
+                </div>
+                <div class="field">
+                  <label>Discipline Score (1-10)</label>
+                  <input type="number" id="tradeDiscipline" min="1" max="10" value="5">
+                </div>
+              </div>
+
+              <div class="field">
+                <label>Notes (optional)</label>
+                <textarea id="tradeNotes" rows="2" placeholder="Why this trade, what you saw..."></textarea>
+              </div>
+
+              <button type="button" class="btn-primary" id="submitPaperTradeBtn" onclick="submitPaperTrade()">EXECUTE PAPER TRADE</button>
+            </div>
+          </div>
+
+          <!-- BOTTOM: reserved for future content -->
+          <div class="markets-bottom">
+
+            <div class="section">
+              <h2>📊 POSITION SIZE CALC</h2>
+              <div class="form-row">
+                <div class="field">
+                  <label>Account Risk %</label>
+                  <input type="number" id="riskPercent" value="2" step="0.1">
+                </div>
+                <div class="field">
+                  <label>Stop Distance (pips)</label>
+                  <input type="number" id="stopDistance" value="50">
+                </div>
+              </div>
+              <div class="calc-result">
+                Suggested Lot Size: <strong id="suggestedLot">0.04</strong>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- ============================================
+           2. POSITIONS — open + recently closed
+      ============================================ -->
+      <div id="tab-positions" class="tab-content">
+        <div class="section">
+          <h2>OPEN POSITIONS</h2>
+          <div id="openPositionsContainer">
+            <div class="empty-state-inline">No open positions. Execute a paper trade from the Markets page to get started.</div>
+          </div>
+        </div>
+
+        <div class="section" style="margin-top: 16px;">
+          <h2>RECENTLY CLOSED</h2>
+          <div class="journal-filters">
+            <button class="pos-filter-btn active" data-posfilter="all">All</button>
+            <button class="pos-filter-btn" data-posfilter="paper">Paper</button>
+            <button class="pos-filter-btn" data-posfilter="real">Real</button>
+          </div>
+          <div style="overflow-x: auto; margin-top: 12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Pair</th>
+                  <th>Direction</th>
+                  <th>Entry</th>
+                  <th>Exit</th>
+                  <th>P&amp;L</th>
+                  <th>Type</th>
+                </tr>
+              </thead>
+              <tbody id="positionsRecentBody">
+                <tr><td colspan="7" style="padding: 40px; text-align: center; color: var(--text-dim);">No trades yet</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================================
+           3. JOURNAL — full trading history
+      ============================================ -->
+      <div id="tab-journal" class="tab-content">
+        <div class="section">
+          <!-- PHASE 4: RESPONSIVE FILTER BAR -->
+          <div class="journal-filters-responsive">
+            <!-- Mode filters -->
+            <div class="filter-group">
+              <label><input type="checkbox" id="filterPaper" checked> Paper</label>
+              <label><input type="checkbox" id="filterReal" checked> Real</label>
+              <label><input type="checkbox" id="filterManual" checked> Manual</label>
+            </div>
+
+            <!-- Dropdowns (hide on mobile via CSS) -->
+            <div class="filter-dropdowns">
+              <select id="filterInstruments" multiple>
+                <option value="">All Instruments</option>
+              </select>
+
+              <select id="filterStrategies" multiple>
+                <option value="">All Strategies</option>
+              </select>
+
+              <select id="filterEmotions" multiple>
+                <option value="">All Emotions</option>
+              </select>
+            </div>
+
+            <!-- Date range -->
+            <div class="filter-dates">
+              <input type="date" id="filterDateStart" placeholder="From">
+              <input type="date" id="filterDateEnd" placeholder="To">
+            </div>
+
+            <!-- Search -->
+            <div class="filter-search">
+              <input type="text" id="filterSearch" placeholder="🔍 Search pair, strategy, notes...">
+            </div>
+
+            <!-- Clear -->
+            <div class="filter-clear">
+              <button id="filterClearBtn" class="btn-ghost" type="button">Clear Filters</button>
+            </div>
+          </div>
+
+          <!-- JOURNAL TABLE WITH PHASE 4 COLUMNS -->
+          <div id="journalTable" style="overflow-x: auto; margin-top: 12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Pair</th>
+                  <th>Direction</th>
+                  <th>Entry</th>
+                  <th>Exit</th>
+                  <th>P&amp;L</th>
+                  <th>R-Multiple</th>
+                  <th>Type</th>
+                </tr>
+              </thead>
+              <tbody id="journalBody">
+                <tr><td colspan="8" style="padding: 40px; text-align: center; color: var(--text-dim);">No trades yet</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================================
+           4. ANALYTICS — Phase 5 Performance Dashboard
+      ============================================ -->
+      <div id="tab-analytics" class="tab-content">
+
+        <!-- FILTER BAR -->
+        <div class="an-filter-bar">
+          <div class="an-filter-group">
+            <span class="an-filter-label">Period</span>
+            <div class="an-btn-row" id="anDateRangeButtons">
+              <button class="an-range-btn active" data-range="7d">7D</button>
+              <button class="an-range-btn" data-range="30d">30D</button>
+              <button class="an-range-btn" data-range="90d">90D</button>
+              <button class="an-range-btn" data-range="1y">1Y</button>
+              <button class="an-range-btn" data-range="all">ALL</button>
+              <button class="an-range-btn" data-range="custom">Custom</button>
+            </div>
+          </div>
+          <div class="an-filter-group" id="anCustomDateRow" style="display:none;">
+            <input type="date" id="anCustomStart">
+            <span class="an-to-label">to</span>
+            <input type="date" id="anCustomEnd">
+          </div>
+          <div class="an-filter-group">
+            <span class="an-filter-label">Mode</span>
+            <div class="an-btn-row" id="anModeButtons">
+              <button class="an-mode-btn active" data-mode="all">ALL</button>
+              <button class="an-mode-btn" data-mode="paper">PAPER</button>
+              <button class="an-mode-btn" data-mode="real">REAL</button>
+              <button class="an-mode-btn" data-mode="manual">MANUAL</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TOP STAT GRID -->
+        <div class="an-stat-grid">
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Total P&amp;L</span>
+            <div class="an-stat-value" id="anTotalPnL">$0.00</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Win Rate</span>
+            <div class="an-stat-value" id="anWinRate">0%</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Profit Factor</span>
+            <div class="an-stat-value" id="anProfitFactor">—</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Average R</span>
+            <div class="an-stat-value" id="anAvgR">—</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Total Trades</span>
+            <div class="an-stat-value" id="anTotal">0</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Winning Trades</span>
+            <div class="an-stat-value text-success" id="anWinCount">0</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Losing Trades</span>
+            <div class="an-stat-value text-danger" id="anLossCount">0</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Average Win</span>
+            <div class="an-stat-value text-success" id="anAvgWin">$0.00</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Average Loss</span>
+            <div class="an-stat-value text-danger" id="anAvgLoss">$0.00</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Largest Win</span>
+            <div class="an-stat-value text-success" id="anLargestWin">$0.00</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Largest Loss</span>
+            <div class="an-stat-value text-danger" id="anLargestLoss">$0.00</div>
+          </div>
+          <div class="section an-stat-card">
+            <span class="an-stat-label">Max Drawdown</span>
+            <div class="an-stat-value text-danger" id="anMaxDrawdown">$0.00</div>
+          </div>
+        </div>
+
+        <!-- GROWTH / EQUITY CURVE -->
+        <div class="section an-growth-section">
+          <div class="an-growth-header">
+            <h2 style="margin-bottom:0;">Growth Curve</h2>
+            <div class="an-btn-row" id="anGrowthCurveButtons">
+              <button class="an-curve-btn active" data-curve="combined">Combined</button>
+              <button class="an-curve-btn" data-curve="paper">Paper</button>
+              <button class="an-curve-btn" data-curve="real">Real</button>
+              <button class="an-curve-btn" data-curve="manual">Manual</button>
+            </div>
+          </div>
+          <div id="growthChart" style="height: 320px; margin-top: 12px;"></div>
+          <div class="an-growth-stats">
+            <div class="an-growth-stat">
+              <span class="an-stat-label">Starting Balance</span>
+              <span class="an-stat-value" id="anStartBalance">$0.00</span>
+            </div>
+            <div class="an-growth-stat">
+              <span class="an-stat-label">Current Balance</span>
+              <span class="an-stat-value" id="anCurrentBalance">$0.00</span>
+            </div>
+            <div class="an-growth-stat">
+              <span class="an-stat-label">Highest Balance</span>
+              <span class="an-stat-value text-success" id="anHighestBalance">$0.00</span>
+            </div>
+            <div class="an-growth-stat">
+              <span class="an-stat-label">Drawdown Period</span>
+              <span class="an-stat-value text-danger" id="anDrawdownPeriod">—</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- RISK METRICS -->
+        <div class="section" style="margin-top: 16px;">
+          <h2>Risk Metrics</h2>
+          <div class="an-risk-grid">
+            <div class="an-risk-item">
+              <span class="an-stat-label">Avg Risk / Trade</span>
+              <span class="an-stat-value" id="anAvgRisk">—</span>
+            </div>
+            <div class="an-risk-item">
+              <span class="an-stat-label">Avg Risk : Reward</span>
+              <span class="an-stat-value" id="anAvgRR">—</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ============================================
+             PHASE 6 — ASSET TRADING ACTIVITY
+        ============================================ -->
+        <div class="section aa-section" style="margin-top: 16px;">
+          <div class="aa-header">
+            <h2 style="margin-bottom:0;">Asset Activity</h2>
+            <div class="aa-filter-bar">
+              <div class="aa-filter-group">
+                <span class="an-filter-label">Period</span>
+                <div class="an-btn-row" id="aaRangeButtons">
+                  <button class="aa-range-btn active" data-range="7d">7D</button>
+                  <button class="aa-range-btn" data-range="30d">30D</button>
+                  <button class="aa-range-btn" data-range="90d">90D</button>
+                  <button class="aa-range-btn" data-range="1y">1Y</button>
+                  <button class="aa-range-btn" data-range="all">ALL</button>
+                </div>
+              </div>
+              <div class="aa-filter-group">
+                <span class="an-filter-label">View</span>
+                <div class="an-btn-row" id="aaMetricButtons">
+                  <button class="aa-metric-btn active" data-metric="count">BY TRADE COUNT</button>
+                  <button class="aa-metric-btn" data-metric="capital">BY CAPITAL</button>
+                  <button class="aa-metric-btn" data-metric="pnl">BY P&amp;L</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="aa-body">
+            <div class="aa-donut-wrap">
+              <svg id="aaDonutSvg" viewBox="0 0 340 340" class="aa-donut-svg"></svg>
+            </div>
+            <div class="aa-table-wrap">
+              <table class="aa-table">
+                <thead>
+                  <tr>
+                    <th>Instrument</th>
+                    <th>Trades</th>
+                    <th>Win Rate</th>
+                    <th>P&amp;L</th>
+                    <th>% of Activity</th>
+                  </tr>
+                </thead>
+                <tbody id="aaTableBody">
+                  <tr><td colspan="5" class="aa-empty">No trades in this period yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="aa-insight-card" id="aaInsightCard" style="display:none;">
+            <span class="aa-insight-icon">◆</span>
+            <span id="aaInsightText"></span>
+          </div>
+        </div>
+
+        <!-- ============================================
+             PHASE 7 — TRADING PSYCHOLOGY / BEHAVIORAL ANALYTICS
+        ============================================ -->
+        <div class="section bh-section" style="margin-top: 16px;">
+          <div class="bh-header">
+            <h2 style="margin-bottom:0;">Behavioral Analytics</h2>
+            <div class="bh-filter-bar">
+              <span class="an-filter-label">Period</span>
+              <div class="an-btn-row" id="bhRangeButtons">
+                <button class="bh-range-btn" data-range="7d">7D</button>
+                <button class="bh-range-btn active" data-range="30d">30D</button>
+                <button class="bh-range-btn" data-range="90d">90D</button>
+                <button class="bh-range-btn" data-range="1y">1Y</button>
+                <button class="bh-range-btn" data-range="all">ALL</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- EMOTIONAL PERFORMANCE -->
+          <div class="bh-subsection">
+            <h3 class="bh-subheader">Emotional Performance</h3>
+            <div class="bh-emotion-grid" id="bhEmotionGrid">
+              <div class="bh-empty">Log trades with an emotional state (before entering) to see this breakdown.</div>
+            </div>
+          </div>
+
+          <!-- TIME PERFORMANCE -->
+          <div class="bh-subsection">
+            <h3 class="bh-subheader">Time Performance</h3>
+            <div class="bh-time-grid">
+              <div class="section an-stat-card">
+                <span class="an-stat-label">Best Trading Hour</span>
+                <div class="an-stat-value" id="bhBestHour">—</div>
+                <span class="bh-substat" id="bhBestHourSub"></span>
+              </div>
+              <div class="section an-stat-card">
+                <span class="an-stat-label">Worst Trading Hour</span>
+                <div class="an-stat-value" id="bhWorstHour">—</div>
+                <span class="bh-substat" id="bhWorstHourSub"></span>
+              </div>
+              <div class="section an-stat-card">
+                <span class="an-stat-label">Best Session</span>
+                <div class="an-stat-value" id="bhBestSession">—</div>
+                <span class="bh-substat" id="bhBestSessionSub"></span>
+              </div>
+              <div class="section an-stat-card">
+                <span class="an-stat-label">Worst Session</span>
+                <div class="an-stat-value" id="bhWorstSession">—</div>
+                <span class="bh-substat" id="bhWorstSessionSub"></span>
+              </div>
+            </div>
+            <p class="bh-caption">Hour-of-day is based on each trade's close/log timestamp (your browser's local time). Session is based on the session you tag manually when logging a trade.</p>
+          </div>
+
+          <!-- DAY PERFORMANCE -->
+          <div class="bh-subsection">
+            <h3 class="bh-subheader">Day Performance</h3>
+            <div class="bh-time-grid bh-day-grid">
+              <div class="section an-stat-card">
+                <span class="an-stat-label">Best Day of Week</span>
+                <div class="an-stat-value" id="bhBestDay">—</div>
+                <span class="bh-substat" id="bhBestDaySub"></span>
+              </div>
+              <div class="section an-stat-card">
+                <span class="an-stat-label">Worst Day of Week</span>
+                <div class="an-stat-value" id="bhWorstDay">—</div>
+                <span class="bh-substat" id="bhWorstDaySub"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- STRATEGY PERFORMANCE -->
+          <div class="bh-subsection">
+            <h3 class="bh-subheader">Strategy Performance</h3>
+            <table class="aa-table">
+              <thead>
+                <tr>
+                  <th>Strategy</th>
+                  <th>Trades</th>
+                  <th>Win Rate</th>
+                  <th>Average R</th>
+                  <th>P&amp;L</th>
+                </tr>
+              </thead>
+              <tbody id="bhStrategyBody">
+                <tr><td colspan="5" class="aa-empty">No strategy data logged yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- BEHAVIORAL INSIGHTS -->
+          <div class="bh-subsection">
+            <h3 class="bh-subheader">Behavioral Insights</h3>
+            <ul class="bh-insights-list" id="bhInsightsList">
+              <li class="bh-empty">Log more trades with emotion, strategy, and session details to unlock insights.</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- ============================================
+             PHASE 8 — PAPER VS REAL PERFORMANCE
+        ============================================ -->
+        <div class="section pvr-section" style="margin-top: 16px;">
+          <div class="pvr-header">
+            <h2 style="margin-bottom:0;">Paper vs Real Performance</h2>
+            <div class="pvr-filter-bar">
+              <span class="an-filter-label">Period</span>
+              <div class="an-btn-row" id="pvrRangeButtons">
+                <button class="pvr-range-btn" data-range="7d">7D</button>
+                <button class="pvr-range-btn active" data-range="30d">30D</button>
+                <button class="pvr-range-btn" data-range="90d">90D</button>
+                <button class="pvr-range-btn" data-range="1y">1Y</button>
+                <button class="pvr-range-btn" data-range="all">ALL</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="pvr-legend">
+            <span class="pvr-legend-item"><span class="pvr-swatch paper"></span>Paper Trading</span>
+            <span class="pvr-legend-item"><span class="pvr-swatch real"></span>Real Trading</span>
+          </div>
+
+          <div class="pvr-bars" id="pvrBars"></div>
+
+          <ul class="bh-insights-list pvr-insights-list" id="pvrInsightsList">
+            <li class="bh-empty">Not enough data yet to compare Paper and Real Trading.</li>
+          </ul>
+
+          <div class="bh-subsection" style="margin-top: 22px;">
+            <h3 class="bh-subheader">Combined Journey — Paper + Real</h3>
+            <p class="bh-caption" style="margin-top:0; margin-bottom:14px;">
+              Shown as % return from each mode's own starting capital, so Paper and Real can be compared fairly even with different account sizes. Paper and Real balances are never merged into a single number — this is a side-by-side view, not a combined account.
+            </p>
+            <div id="pvrJourneyChart" style="height:280px;"></div>
+            <div class="pvr-journey-stats">
+              <div class="pvr-journey-stat-group">
+                <span class="pvr-journey-stat-title paper">Paper</span>
+                <div class="pvr-journey-stat-row"><span>Starting</span><span id="pvrPaperStart">$0.00</span></div>
+                <div class="pvr-journey-stat-row"><span>Current</span><span id="pvrPaperCurrent">$0.00</span></div>
+                <div class="pvr-journey-stat-row"><span>Highest</span><span id="pvrPaperHighest">$0.00</span></div>
+              </div>
+              <div class="pvr-journey-stat-group">
+                <span class="pvr-journey-stat-title real">Real</span>
+                <div class="pvr-journey-stat-row"><span>Starting</span><span id="pvrRealStart">$0.00</span></div>
+                <div class="pvr-journey-stat-row"><span>Current</span><span id="pvrRealCurrent">$0.00</span></div>
+                <div class="pvr-journey-stat-row"><span>Highest</span><span id="pvrRealHighest">$0.00</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ============================================
+           5. SETTINGS — account, risk defaults, brokers
+      ============================================ -->
+      <div id="tab-settings" class="tab-content">
+        <div class="settings-grid">
+          <div class="section">
+            <h2>ACCOUNT</h2>
+            <div class="stat-row">
+              <span class="stat-label">Email</span>
+              <span class="stat-value" id="settingsEmail">--</span>
+            </div>
+            <button class="btn-primary" style="margin-top: 12px;" onclick="handleSignOut()">Sign Out</button>
+          </div>
+
+          <div class="section">
+            <h2>RISK &amp; CAPITAL DEFAULTS</h2>
+            <div class="field">
+              <label>Default Account Risk %</label>
+              <input type="number" id="settingsRiskPercent" step="0.1" value="2">
+            </div>
+            <div class="field">
+              <label>Default Stop Distance (pips)</label>
+              <input type="number" id="settingsStopDistance" value="50">
+            </div>
+            <div class="field">
+              <label>Paper Starting Capital (USD)</label>
+              <input type="number" id="settingsStartingCapitalPaper" value="10000">
+            </div>
+            <div class="field">
+              <label>Real Starting Capital (USD)</label>
+              <input type="number" id="settingsStartingCapitalReal" value="10000">
+            </div>
+            <div class="field">
+              <label>Manual Ledger Starting Capital (USD)</label>
+              <input type="number" id="settingsStartingCapitalManual" value="10000">
+            </div>
+            <p class="text-dim text-xs" style="margin-top: -4px; margin-bottom: 8px;">Paper and Real track your two live equity lenses. The Manual ledger is a separate reference view for trades logged by hand — useful for judging manual-entry performance on its own.</p>
+            <button class="btn-primary" onclick="saveSettings()">Save Settings</button>
+            <p class="text-dim text-xs" style="margin-top: 8px;">Saved to this browser for now — account-synced settings are coming in a future phase.</p>
+          </div>
+
+          <div class="section">
+            <div class="broker-section-header">
+              <h2 style="margin-bottom:0;">CONNECT TRADING ACCOUNT</h2>
+              <button class="btn-primary" onclick="openConnectAccountModal()">+ Connect Account</button>
+            </div>
+
+            <div class="broker-account-card manual-card">
+              <div class="broker-account-main">
+                <span class="broker-account-badge manual">MANUAL</span>
+                <div>
+                  <div class="broker-account-name">Manual Logging</div>
+                  <div class="broker-account-sub">Trades you log by hand via the Journal tab. Always available — no connection needed.</div>
+                </div>
+              </div>
+            </div>
+
+            <div id="brokerConnectionsList">
+              <div class="broker-empty">No accounts connected yet. Click "+ Connect Account" to link a real or paper trading account.</div>
+            </div>
+
+            <p class="text-dim text-xs" style="margin-top: 12px;">Connected accounts sync automatically in the background every 30 minutes, in addition to Sync Now. Currently supported: MT5 (covers Exness and most other MT5 brokers). Binance, Bybit, MT4, and Interactive Brokers are on the roadmap — the picker shows them as "Coming soon" rather than letting you connect something that isn't actually wired up.</p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+  <script src="market-data.js"></script>
+  <script src="trading-engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
