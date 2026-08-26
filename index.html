@@ -231,235 +231,252 @@
                 <span class="stat-value" id="info24hChange">--</span>
               </div>
             </div>
+          </div>
 
-            <!-- ============================================
-                 PAPER TRADE — merged entry point
-                 One tab, two ways in: EXECUTE NOW (live-monitored,
-                 same engine as before) or ALREADY CLOSED (a lightweight
-                 replacement for the old separate LOG TRADE form — for
-                 something you already traded elsewhere, e.g. on your
-                 MT5 demo terminal directly). Both paths always capture
-                 the full strategy/confluence/psychology context below,
-                 and both always write as type='paper' — real trades
-                 only ever enter the journal via broker sync + Add
-                 Review, never through manual entry, so there's no way
-                 to accidentally create a duplicate real trade.
-            ============================================ -->
+          <!-- ============================================
+               PAPER TRADE — merged entry point, full width below
+               the chart + order book row so its many fields have
+               room to breathe instead of being squeezed into a
+               narrow sidebar.
+               One tab, two ways in: EXECUTE NOW (live-monitored,
+               same engine as before) or ALREADY CLOSED (a lightweight
+               replacement for the old separate LOG TRADE form — for
+               something you already traded elsewhere, e.g. on your
+               MT5 demo terminal directly). Both paths always capture
+               the full strategy/confluence/psychology context below,
+               and both always write as type='paper' — real trades
+               only ever enter the journal via broker sync + Add
+               Review, never through manual entry, so there's no way
+               to accidentally create a duplicate real trade.
+          ============================================ -->
+          <div class="markets-papertrade">
             <div class="section">
-              <h2>⚡ PAPER TRADE</h2>
-
-              <div class="btn-group" style="margin-bottom: 16px;">
-                <button type="button" class="pt-dir-btn pt-dir-buy active" id="entryModeLiveBtn" onclick="setEntryMode('live')">EXECUTE NOW (LIVE)</button>
-                <button type="button" class="pt-dir-btn pt-dir-sell" id="entryModeClosedBtn" onclick="setEntryMode('closed')">ALREADY CLOSED</button>
+              <div class="papertrade-header">
+                <h2>⚡ PAPER TRADE</h2>
+                <div class="btn-group papertrade-mode-toggle" style="margin-bottom: 0;">
+                  <button type="button" class="pt-dir-btn pt-dir-buy active" id="entryModeLiveBtn" onclick="setEntryMode('live')">EXECUTE NOW (LIVE)</button>
+                  <button type="button" class="pt-dir-btn pt-dir-sell" id="entryModeClosedBtn" onclick="setEntryMode('closed')">ALREADY CLOSED</button>
+                </div>
               </div>
 
               <div id="executionStatus" class="pt-status hidden"></div>
 
-              <!-- LIVE: app watches the price and auto-closes on SL/TP -->
-              <div id="liveEntryFields">
-                <div class="field">
-                  <label>Direction</label>
-                  <div class="btn-group">
-                    <button type="button" class="pt-dir-btn pt-dir-buy active" id="execDirBuy" onclick="ptSetDirection('BUY')">LONG</button>
-                    <button type="button" class="pt-dir-btn pt-dir-sell" id="execDirSell" onclick="ptSetDirection('SELL')">SHORT</button>
+              <div class="papertrade-grid">
+                <!-- LEFT COLUMN: execution details -->
+                <div class="papertrade-col">
+                  <h3 class="papertrade-section-title">Execution</h3>
+
+                  <!-- LIVE: app watches the price and auto-closes on SL/TP -->
+                  <div id="liveEntryFields">
+                    <div class="field">
+                      <label>Direction</label>
+                      <div class="btn-group">
+                        <button type="button" class="pt-dir-btn pt-dir-buy active" id="execDirBuy" onclick="ptSetDirection('BUY')">LONG</button>
+                        <button type="button" class="pt-dir-btn pt-dir-sell" id="execDirSell" onclick="ptSetDirection('SELL')">SHORT</button>
+                      </div>
+                    </div>
+
+                    <div class="field">
+                      <label>Entry Price</label>
+                      <div class="pt-input-group">
+                        <input type="number" id="execEntryPrice" step="0.0001" placeholder="0.00">
+                        <button type="button" class="pt-market-btn" onclick="ptSetEntryToMarket()">Market</button>
+                      </div>
+                    </div>
+
+                    <div class="form-row">
+                      <div class="field">
+                        <label>Quantity</label>
+                        <input type="number" id="execQuantity" step="0.0001" value="0.05">
+                      </div>
+                      <div class="field">
+                        <label>&nbsp;</label>
+                        <div class="pt-instrument-echo" id="execInstrumentEcho">BTC/USD</div>
+                      </div>
+                    </div>
+
+                    <div class="form-row">
+                      <div class="field">
+                        <label>Stop Loss</label>
+                        <input type="number" id="execStopLoss" step="0.0001" placeholder="0.00">
+                      </div>
+                      <div class="field">
+                        <label>Take Profit</label>
+                        <input type="number" id="execTakeProfit" step="0.0001" placeholder="0.00">
+                      </div>
+                    </div>
+
+                    <div class="pt-risk-box">
+                      <div class="pt-risk-row"><span>Risk Amount</span><span id="execRiskAmount">$0.00</span></div>
+                      <div class="pt-risk-row"><span>Risk %</span><span id="execRiskPercent">0.00%</span></div>
+                      <div class="pt-risk-row"><span>Potential Reward</span><span class="text-success" id="execRewardAmount">$0.00</span></div>
+                      <div class="pt-risk-row"><span>Risk / Reward</span><span id="execRRRatio">0:1</span></div>
+                    </div>
+
+                    <div class="pt-summary">
+                      <div class="pt-summary-row"><span>Instrument</span><span id="execSummaryInstrument">—</span></div>
+                      <div class="pt-summary-row"><span>Direction</span><span id="execSummaryDirection">LONG</span></div>
+                      <div class="pt-summary-row"><span>Entry</span><span id="execSummaryEntry">$—</span></div>
+                      <div class="pt-summary-row"><span>Stop Loss</span><span id="execSummarySL">$—</span></div>
+                      <div class="pt-summary-row"><span>Take Profit</span><span id="execSummaryTP">$—</span></div>
+                      <div class="pt-summary-row"><span>Size</span><span id="execSummarySize">—</span></div>
+                    </div>
+                  </div>
+
+                  <!-- ALREADY CLOSED: a trade you already know the outcome of
+                       (e.g. taken on your MT5 demo terminal directly) -->
+                  <div id="closedEntryFields" class="hidden">
+                    <div class="form-row">
+                      <div class="field">
+                        <label>Date</label>
+                        <input type="date" id="closeDate">
+                      </div>
+                      <div class="field">
+                        <label>Instrument</label>
+                        <input type="text" id="closeInstrument" placeholder="EURUSD, BTCUSDT...">
+                      </div>
+                    </div>
+
+                    <div class="field">
+                      <label>Direction</label>
+                      <div class="btn-group">
+                        <button type="button" class="pt-dir-btn pt-dir-buy active" id="closeDirBuy" onclick="closeSetDirection('BUY')">LONG</button>
+                        <button type="button" class="pt-dir-btn pt-dir-sell" id="closeDirSell" onclick="closeSetDirection('SELL')">SHORT</button>
+                      </div>
+                    </div>
+
+                    <div class="form-row-3">
+                      <div class="field">
+                        <label>Entry Price</label>
+                        <input type="number" id="closeEntry" step="0.0001" placeholder="0.00">
+                      </div>
+                      <div class="field">
+                        <label>Stop Loss</label>
+                        <input type="number" id="closeStop" step="0.0001" placeholder="0.00">
+                      </div>
+                      <div class="field">
+                        <label>Exit Price</label>
+                        <input type="number" id="closeExit" step="0.0001" placeholder="0.00">
+                      </div>
+                    </div>
+
+                    <div class="form-row-3">
+                      <div class="field">
+                        <label>Quantity</label>
+                        <input type="number" id="closeQuantity" step="0.01" value="1">
+                      </div>
+                      <div class="field">
+                        <label>Fees/Commission</label>
+                        <input type="number" id="closeFees" step="0.01" value="0">
+                      </div>
+                      <div class="field">
+                        <label>Account Size (for risk %)</label>
+                        <input type="number" id="closeAccountSize" placeholder="Optional">
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <div class="field">
-                  <label>Entry Price</label>
-                  <div class="pt-input-group">
-                    <input type="number" id="execEntryPrice" step="0.0001" placeholder="0.00">
-                    <button type="button" class="pt-market-btn" onclick="ptSetEntryToMarket()">Market</button>
+                <!-- RIGHT COLUMN: shared context — captured for both entry
+                     modes, so every paper trade (live or already-closed)
+                     ends up with the same full journal detail -->
+                <div class="papertrade-col papertrade-col-divider">
+                  <h3 class="papertrade-section-title">Strategy &amp; Setup</h3>
+                  <div class="form-row-3">
+                    <div class="field">
+                      <label>Strategy</label>
+                      <input type="text" id="tradeStrategy" placeholder="e.g., Scalp, Swing, Breakout">
+                    </div>
+                    <div class="field">
+                      <label>Setup</label>
+                      <input type="text" id="tradeSetup" placeholder="e.g., Higher High Pullback">
+                    </div>
+                    <div class="field">
+                      <label>Timeframe</label>
+                      <input type="text" id="tradeTimeframe" placeholder="e.g., 1h, 15m, 4h">
+                    </div>
                   </div>
-                </div>
+                  <div class="form-row">
+                    <div class="field">
+                      <label>Market Session</label>
+                      <input type="text" id="tradeMarketSession" placeholder="e.g., London, New York, Asian">
+                    </div>
+                    <div class="field">
+                      <label>Entry Reason</label>
+                      <input type="text" id="tradeEntryReason" placeholder="Why you entered...">
+                    </div>
+                  </div>
 
-                <div class="form-row">
+                  <h3 class="checklist-title">Confluence Factors</h3>
+                  <div class="checklist">
+                    <label><input type="checkbox" class="confluence-tag" value="Liquidity Sweep"> Liquidity Sweep</label>
+                    <label><input type="checkbox" class="confluence-tag" value="FVG"> FVG</label>
+                    <label><input type="checkbox" class="confluence-tag" value="Order Flow"> Order Flow</label>
+                    <label><input type="checkbox" class="confluence-tag" value="Delta Confirmation"> Delta Confirmation</label>
+                    <label><input type="checkbox" class="confluence-tag" value="Support/Resistance"> Support/Resistance</label>
+                    <label><input type="checkbox" class="confluence-tag" value="Breakout"> Breakout</label>
+                    <label><input type="checkbox" class="confluence-tag" value="Trend Continuation"> Trend Continuation</label>
+                    <label><input type="checkbox" class="confluence-tag" value="Reversal"> Reversal</label>
+                    <label><input type="checkbox" class="confluence-tag" value="Volume Confirmation"> Volume Confirmation</label>
+                    <label><input type="checkbox" class="confluence-tag" value="Other"> Other</label>
+                  </div>
+
+                  <h3 class="checklist-title">Psychology &amp; Discipline</h3>
+                  <div class="form-row-3">
+                    <div class="field">
+                      <label>Emotion Before</label>
+                      <select id="tradeEmotionBefore">
+                        <option value="Calm">Calm</option>
+                        <option value="Confident" selected>Confident</option>
+                        <option value="Uncertain">Uncertain</option>
+                        <option value="Fearful">Fearful</option>
+                        <option value="FOMO">FOMO</option>
+                        <option value="Revenge">Revenge</option>
+                        <option value="Overconfident">Overconfident</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label>Emotion During</label>
+                      <select id="tradeEmotionDuring">
+                        <option value="Calm" selected>Calm</option>
+                        <option value="Anxious">Anxious</option>
+                        <option value="Impatient">Impatient</option>
+                        <option value="Fearful">Fearful</option>
+                        <option value="Greedy">Greedy</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label>Emotion After</label>
+                      <select id="tradeEmotionAfter">
+                        <option value="Satisfied" selected>Satisfied</option>
+                        <option value="Frustrated">Frustrated</option>
+                        <option value="Regretful">Regretful</option>
+                        <option value="Angry">Angry</option>
+                        <option value="Neutral">Neutral</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="form-row">
+                    <div class="field">
+                      <label>Confidence Score (1-10)</label>
+                      <input type="number" id="tradeConfidence" min="1" max="10" value="5">
+                    </div>
+                    <div class="field">
+                      <label>Discipline Score (1-10)</label>
+                      <input type="number" id="tradeDiscipline" min="1" max="10" value="5">
+                    </div>
+                  </div>
+
                   <div class="field">
-                    <label>Quantity</label>
-                    <input type="number" id="execQuantity" step="0.0001" value="0.05">
+                    <label>Notes (optional)</label>
+                    <textarea id="tradeNotes" rows="2" placeholder="Why this trade, what you saw..."></textarea>
                   </div>
-                  <div class="field">
-                    <label>&nbsp;</label>
-                    <div class="pt-instrument-echo" id="execInstrumentEcho">BTC/USD</div>
-                  </div>
-                </div>
-
-                <div class="form-row">
-                  <div class="field">
-                    <label>Stop Loss</label>
-                    <input type="number" id="execStopLoss" step="0.0001" placeholder="0.00">
-                  </div>
-                  <div class="field">
-                    <label>Take Profit</label>
-                    <input type="number" id="execTakeProfit" step="0.0001" placeholder="0.00">
-                  </div>
-                </div>
-
-                <div class="pt-risk-box">
-                  <div class="pt-risk-row"><span>Risk Amount</span><span id="execRiskAmount">$0.00</span></div>
-                  <div class="pt-risk-row"><span>Risk %</span><span id="execRiskPercent">0.00%</span></div>
-                  <div class="pt-risk-row"><span>Potential Reward</span><span class="text-success" id="execRewardAmount">$0.00</span></div>
-                  <div class="pt-risk-row"><span>Risk / Reward</span><span id="execRRRatio">0:1</span></div>
-                </div>
-
-                <div class="pt-summary">
-                  <div class="pt-summary-row"><span>Instrument</span><span id="execSummaryInstrument">—</span></div>
-                  <div class="pt-summary-row"><span>Direction</span><span id="execSummaryDirection">LONG</span></div>
-                  <div class="pt-summary-row"><span>Entry</span><span id="execSummaryEntry">$—</span></div>
-                  <div class="pt-summary-row"><span>Stop Loss</span><span id="execSummarySL">$—</span></div>
-                  <div class="pt-summary-row"><span>Take Profit</span><span id="execSummaryTP">$—</span></div>
-                  <div class="pt-summary-row"><span>Size</span><span id="execSummarySize">—</span></div>
                 </div>
               </div>
 
-              <!-- ALREADY CLOSED: a trade you already know the outcome of
-                   (e.g. taken on your MT5 demo terminal directly) -->
-              <div id="closedEntryFields" class="hidden">
-                <div class="form-row">
-                  <div class="field">
-                    <label>Date</label>
-                    <input type="date" id="closeDate">
-                  </div>
-                  <div class="field">
-                    <label>Instrument</label>
-                    <input type="text" id="closeInstrument" placeholder="EURUSD, BTCUSDT...">
-                  </div>
-                </div>
-
-                <div class="field">
-                  <label>Direction</label>
-                  <div class="btn-group">
-                    <button type="button" class="pt-dir-btn pt-dir-buy active" id="closeDirBuy" onclick="closeSetDirection('BUY')">LONG</button>
-                    <button type="button" class="pt-dir-btn pt-dir-sell" id="closeDirSell" onclick="closeSetDirection('SELL')">SHORT</button>
-                  </div>
-                </div>
-
-                <div class="form-row-3">
-                  <div class="field">
-                    <label>Entry Price</label>
-                    <input type="number" id="closeEntry" step="0.0001" placeholder="0.00">
-                  </div>
-                  <div class="field">
-                    <label>Stop Loss</label>
-                    <input type="number" id="closeStop" step="0.0001" placeholder="0.00">
-                  </div>
-                  <div class="field">
-                    <label>Exit Price</label>
-                    <input type="number" id="closeExit" step="0.0001" placeholder="0.00">
-                  </div>
-                </div>
-
-                <div class="form-row-3">
-                  <div class="field">
-                    <label>Quantity</label>
-                    <input type="number" id="closeQuantity" step="0.01" value="1">
-                  </div>
-                  <div class="field">
-                    <label>Fees/Commission</label>
-                    <input type="number" id="closeFees" step="0.01" value="0">
-                  </div>
-                  <div class="field">
-                    <label>Account Size (for risk %)</label>
-                    <input type="number" id="closeAccountSize" placeholder="Optional">
-                  </div>
-                </div>
+              <div class="papertrade-footer">
+                <button type="button" class="btn-primary" id="submitPaperTradeBtn" onclick="submitPaperTrade()">EXECUTE PAPER TRADE</button>
               </div>
-
-              <!-- SHARED CONTEXT — captured for both entry modes, so
-                   every paper trade (live or already-closed) ends up
-                   with the same full journal detail -->
-              <h3 class="checklist-title">Strategy &amp; Setup</h3>
-              <div class="form-row-3">
-                <div class="field">
-                  <label>Strategy</label>
-                  <input type="text" id="tradeStrategy" placeholder="e.g., Scalp, Swing, Breakout">
-                </div>
-                <div class="field">
-                  <label>Setup</label>
-                  <input type="text" id="tradeSetup" placeholder="e.g., Higher High Pullback">
-                </div>
-                <div class="field">
-                  <label>Timeframe</label>
-                  <input type="text" id="tradeTimeframe" placeholder="e.g., 1h, 15m, 4h">
-                </div>
-              </div>
-              <div class="form-row">
-                <div class="field">
-                  <label>Market Session</label>
-                  <input type="text" id="tradeMarketSession" placeholder="e.g., London, New York, Asian">
-                </div>
-                <div class="field">
-                  <label>Entry Reason</label>
-                  <input type="text" id="tradeEntryReason" placeholder="Why you entered...">
-                </div>
-              </div>
-
-              <h3 class="checklist-title">Confluence Factors</h3>
-              <div class="checklist">
-                <label><input type="checkbox" class="confluence-tag" value="Liquidity Sweep"> Liquidity Sweep</label>
-                <label><input type="checkbox" class="confluence-tag" value="FVG"> FVG</label>
-                <label><input type="checkbox" class="confluence-tag" value="Order Flow"> Order Flow</label>
-                <label><input type="checkbox" class="confluence-tag" value="Delta Confirmation"> Delta Confirmation</label>
-                <label><input type="checkbox" class="confluence-tag" value="Support/Resistance"> Support/Resistance</label>
-                <label><input type="checkbox" class="confluence-tag" value="Breakout"> Breakout</label>
-                <label><input type="checkbox" class="confluence-tag" value="Trend Continuation"> Trend Continuation</label>
-                <label><input type="checkbox" class="confluence-tag" value="Reversal"> Reversal</label>
-                <label><input type="checkbox" class="confluence-tag" value="Volume Confirmation"> Volume Confirmation</label>
-                <label><input type="checkbox" class="confluence-tag" value="Other"> Other</label>
-              </div>
-
-              <h3 class="checklist-title">Psychology &amp; Discipline</h3>
-              <div class="form-row-3">
-                <div class="field">
-                  <label>Emotion Before</label>
-                  <select id="tradeEmotionBefore">
-                    <option value="Calm">Calm</option>
-                    <option value="Confident" selected>Confident</option>
-                    <option value="Uncertain">Uncertain</option>
-                    <option value="Fearful">Fearful</option>
-                    <option value="FOMO">FOMO</option>
-                    <option value="Revenge">Revenge</option>
-                    <option value="Overconfident">Overconfident</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>Emotion During</label>
-                  <select id="tradeEmotionDuring">
-                    <option value="Calm" selected>Calm</option>
-                    <option value="Anxious">Anxious</option>
-                    <option value="Impatient">Impatient</option>
-                    <option value="Fearful">Fearful</option>
-                    <option value="Greedy">Greedy</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>Emotion After</label>
-                  <select id="tradeEmotionAfter">
-                    <option value="Satisfied" selected>Satisfied</option>
-                    <option value="Frustrated">Frustrated</option>
-                    <option value="Regretful">Regretful</option>
-                    <option value="Angry">Angry</option>
-                    <option value="Neutral">Neutral</option>
-                  </select>
-                </div>
-              </div>
-              <div class="form-row">
-                <div class="field">
-                  <label>Confidence Score (1-10)</label>
-                  <input type="number" id="tradeConfidence" min="1" max="10" value="5">
-                </div>
-                <div class="field">
-                  <label>Discipline Score (1-10)</label>
-                  <input type="number" id="tradeDiscipline" min="1" max="10" value="5">
-                </div>
-              </div>
-
-              <div class="field">
-                <label>Notes (optional)</label>
-                <textarea id="tradeNotes" rows="2" placeholder="Why this trade, what you saw..."></textarea>
-              </div>
-
-              <button type="button" class="btn-primary" id="submitPaperTradeBtn" onclick="submitPaperTrade()">EXECUTE PAPER TRADE</button>
             </div>
           </div>
 

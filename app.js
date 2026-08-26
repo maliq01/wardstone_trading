@@ -3022,7 +3022,241 @@ const MT5_CREDENTIAL_FIELDS = [
 ];
 
 let brokerConnections = [];
+
+// ---- Balance History modal (deposits/withdrawals, EA-native connections only) ----
+let balanceHistoryState = {
+  connectionId: null,
+  operations: [],
+  loading: false,
+  error: null,
+};
+
+async function openBalanceHistoryModal(connectionId) {
+  balanceHistoryState = { connectionId, operations: [], loading: true, error: null };
+  renderBalanceHistoryModal();
+
+  const { data, error } = await sb
+    .from('broker_balance_operations')
+    .select('operation_type, amount, occurred_at')
+    .eq('broker_connection_id', connectionId)
+    .order('occurred_at', { ascending: false });
+
+  balanceHistoryState.loading = false;
+  if (error) {
+    balanceHistoryState.error = error.message || 'Failed to load balance history.';
+  } else {
+    balanceHistoryState.operations = data || [];
+  }
+  renderBalanceHistoryModal();
+}
+window.openBalanceHistoryModal = openBalanceHistoryModal;
+
+function closeBalanceHistoryModal() {
+  const overlay = document.getElementById('balanceHistoryModalOverlay');
+  if (overlay) overlay.remove();
+}
+window.closeBalanceHistoryModal = closeBalanceHistoryModal;
+
+function renderBalanceHistoryModal() {
+  closeBalanceHistoryModal();
+  if (!balanceHistoryState.connectionId) return;
+
+  const rowsHtml = balanceHistoryState.loading
+    ? `<div class="broker-empty">Loading…</div>`
+    : balanceHistoryState.error
+    ? `<div class="broker-connect-error">${aaEsc(balanceHistoryState.error)}</div>`
+    : balanceHistoryState.operations.length === 0
+    ? `<div class="broker-empty">No deposits or withdrawals recorded yet. This fills in automatically as the EA detects them — nothing to do here.</div>`
+    : balanceHistoryState.operations.map(op => `
+        <div class="balance-op-row">
+          <span class="balance-op-type ${op.operation_type}">${op.operation_type === 'deposit' ? '↓ Deposit' : '↑ Withdrawal'}</span>
+          <span class="balance-op-amount ${op.operation_type}">${op.operation_type === 'withdrawal' ? '−' : '+'}${formatMoney(op.amount)}</span>
+          <span class="text-dim">${new Date(op.occurred_at).toLocaleString()}</span>
+        </div>
+      `).join('');
+
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal-overlay" id="balanceHistoryModalOverlay">
+      <div class="detail-modal" style="max-width:480px;">
+        <div class="modal-header">
+          <h2>Balance History</h2>
+          <button class="modal-close" onclick="closeBalanceHistoryModal()">×</button>
+        </div>
+        <div class="modal-section">
+          <p class="broker-connect-note" style="margin-bottom:14px;">
+            Deposits and withdrawals only — trade profit/loss is already reflected in your journal and isn't duplicated here.
+          </p>
+          <div class="balance-op-list">
+            ${rowsHtml}
+          </div>
+        </div>
+      </div>
+    </div>
+  `);
+}
 let brokerSyncInFlight = new Set(); // connectionIds currently mid-sync, so the button can disable itself
+
+// ---- EA PAIRING (mt5 only) ----
+// Alternative to the password-based MetaApi flow above: the trader
+// runs a local, read-only MT5 Expert Advisor that pushes data directly
+// to our backend (functions/ea-register, ea-sync, ea-heartbeat) —
+// Wardstone never sees an MT5 login/password this way. Pairing itself
+// needs no Edge Function: ea_pairing_codes has an RLS insert policy
+// scoped to the owning user's own broker_connections (see migration
+// 014), so this writes directly via the normal RLS-scoped `sb` client,
+// the same way the rest of this file talks to broker_connections.
+const EA_PAIRING_CODE_TTL_MS = 15 * 60 * 1000; // matches ea_pairing_codes.expires_at default in migration 014
+const EA_PAIRING_POLL_INTERVAL_MS = 4000;
+
+let eaPairingState = {
+  connectionId: null,
+  code: null,
+  expiresAt: null,
+  status: 'idle', // idle | generating | waiting | success | expired | error
+  error: null,
+};
+let eaPairingPollHandle = null;
+let eaPairingCountdownHandle = null;
+
+function eaGeneratePairingCode() {
+  // Short, unambiguous alphabet (no 0/O/1/I) since the trader has to
+  // type this into an MT5 input field by hand.
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 8; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return code;
+}
+
+function eaStopPairingPoll() {
+  if (eaPairingPollHandle) { clearInterval(eaPairingPollHandle); eaPairingPollHandle = null; }
+  if (eaPairingCountdownHandle) { clearInterval(eaPairingCountdownHandle); eaPairingCountdownHandle = null; }
+}
+
+// ---- Create the broker_connections row + first pairing code ----
+async function startEaPairing() {
+  const accountLabel = document.getElementById('connectAccountLabel')?.value.trim();
+  const brokerName = document.getElementById('connectBrokerName')?.value.trim();
+
+  if (!accountLabel) {
+    connectModalState.error = 'Give this account a nickname so you can tell it apart from others.';
+    renderConnectAccountModal();
+    return;
+  }
+
+  connectModalState.submitting = true;
+  connectModalState.error = null;
+  renderConnectAccountModal();
+
+  try {
+    const { data: connection, error: connError } = await sb
+      .from('broker_connections')
+      .insert([{
+        user_id: currentUser.id,
+        broker_type: 'mt5',
+        broker_name: brokerName || 'MT5',
+        account_type: connectModalState.accountType,
+        account_label: accountLabel,
+        status: 'pending',
+        sync_method: 'ea_native',
+      }])
+      .select()
+      .single();
+    if (connError) throw connError;
+
+    await eaIssuePairingCode(connection.id);
+  } catch (err) {
+    connectModalState.submitting = false;
+    connectModalState.error = err.message || 'Failed to start EA pairing.';
+    renderConnectAccountModal();
+  }
+}
+window.startEaPairing = startEaPairing;
+
+// ---- Issue (or re-issue, if expired) a pairing code for an existing connection ----
+async function eaIssuePairingCode(connectionId) {
+  const code = eaGeneratePairingCode();
+  const { error } = await sb.from('ea_pairing_codes').insert([{
+    broker_connection_id: connectionId,
+    code,
+  }]);
+  if (error) throw error;
+
+  eaPairingState = {
+    connectionId,
+    code,
+    expiresAt: Date.now() + EA_PAIRING_CODE_TTL_MS,
+    status: 'waiting',
+    error: null,
+  };
+  connectModalState.submitting = false;
+  renderConnectAccountModal();
+  eaStartPairingPoll();
+}
+
+function eaStartPairingPoll() {
+  eaStopPairingPoll();
+
+  eaPairingPollHandle = setInterval(async () => {
+    if (!eaPairingState.connectionId) return;
+    const { data, error } = await sb
+      .from('broker_connections')
+      .select('status, sync_method, ea_version, last_heartbeat_at')
+      .eq('id', eaPairingState.connectionId)
+      .single();
+    if (error || !data) return;
+
+    if (data.sync_method === 'ea_native' && data.status === 'connected') {
+      eaPairingState.status = 'success';
+      eaStopPairingPoll();
+      renderConnectAccountModal();
+      await loadBrokerConnections();
+      setTimeout(() => closeConnectAccountModal(), 1800);
+    }
+  }, EA_PAIRING_POLL_INTERVAL_MS);
+
+  eaPairingCountdownHandle = setInterval(() => {
+    if (eaPairingState.status !== 'waiting') return;
+    if (Date.now() >= eaPairingState.expiresAt) {
+      eaPairingState.status = 'expired';
+      eaStopPairingPoll();
+      renderConnectAccountModal();
+    } else {
+      // Just re-render the countdown digits — cheap, modal is small.
+      renderConnectAccountModal();
+    }
+  }, 1000);
+}
+
+function eaPairingSecondsLeft() {
+  if (!eaPairingState.expiresAt) return 0;
+  return Math.max(0, Math.ceil((eaPairingState.expiresAt - Date.now()) / 1000));
+}
+
+async function eaRegenerateCode() {
+  if (!eaPairingState.connectionId) return;
+  eaPairingState.status = 'generating';
+  renderConnectAccountModal();
+  try {
+    await eaIssuePairingCode(eaPairingState.connectionId);
+  } catch (err) {
+    eaPairingState.status = 'error';
+    eaPairingState.error = err.message || 'Failed to generate a new code.';
+    renderConnectAccountModal();
+  }
+}
+window.eaRegenerateCode = eaRegenerateCode;
+
+function eaCopyPairingCode() {
+  if (!eaPairingState.code) return;
+  navigator.clipboard?.writeText(eaPairingState.code).catch(() => {});
+  const btn = document.getElementById('eaCopyCodeBtn');
+  if (btn) {
+    const original = btn.textContent;
+    btn.textContent = 'Copied!';
+    setTimeout(() => { btn.textContent = original; }, 1200);
+  }
+}
+window.eaCopyPairingCode = eaCopyPairingCode;
 
 // supabase-js's functions.invoke() does NOT automatically surface the
 // JSON error body an Edge Function returns on a non-2xx response — by
@@ -3045,6 +3279,7 @@ async function brokerExtractErrorMessage(error, fallback) {
 let connectModalState = {
   brokerId: null,
   accountType: 'real',
+  connectionMethod: 'ea', // 'ea' | 'password' — mt5 only; EA is the recommended default (read-only, no stored broker login)
   submitting: false,
   error: null,
 };
@@ -3098,23 +3333,42 @@ function renderBrokerConnections() {
       disconnected: 'Disconnected',
     }[conn.status] || conn.status;
 
+    const isEaNative = conn.sync_method === 'ea_native';
+
     return `
       <div class="broker-account-card">
         <div class="broker-account-main">
           <span class="broker-account-badge ${conn.account_type}">${conn.account_type}</span>
           <div>
-            <div class="broker-account-name">${aaEsc(conn.account_label)} <span class="text-dim" style="font-weight:400;">— ${aaEsc(brokerDisplay)}</span></div>
+            <div class="broker-account-name">
+              ${aaEsc(conn.account_label)} <span class="text-dim" style="font-weight:400;">— ${aaEsc(brokerDisplay)}</span>
+              ${isEaNative ? `<span class="ea-native-badge" title="Syncing via the local Wardstone EA — no stored broker login">EA</span>` : ''}
+            </div>
             <div class="broker-status-row">
               <span class="broker-status-dot ${conn.status}"></span>
               <span>${statusLabel}</span>
-              ${conn.status === 'connected' ? `<span>· Last sync: ${brokerFormatRelativeTime(conn.last_sync_at)}</span>` : ''}
+              ${isEaNative && conn.status === 'connected'
+                ? `<span>· Last heartbeat: ${brokerFormatRelativeTime(conn.last_heartbeat_at)}</span>`
+                : conn.status === 'connected'
+                ? `<span>· Last sync: ${brokerFormatRelativeTime(conn.last_sync_at)}</span>`
+                : ''}
             </div>
           </div>
         </div>
         ${conn.status === 'error' && conn.last_sync_error ? `<div class="broker-error-note">${aaEsc(conn.last_sync_error)}</div>` : ''}
+        ${isEaNative && conn.status === 'connected' && conn.equity != null ? `
+          <div class="broker-telemetry-row">
+            <span><span class="text-dim">Balance</span> ${formatMoney(conn.balance ?? 0)}</span>
+            <span><span class="text-dim">Equity</span> ${formatMoney(conn.equity ?? 0)}</span>
+            ${conn.margin_level != null ? `<span><span class="text-dim">Margin Level</span> ${conn.margin_level.toFixed(1)}%</span>` : ''}
+          </div>
+        ` : ''}
         <div class="broker-account-actions">
-          ${conn.status === 'connected' ? `
+          ${conn.status === 'connected' && !isEaNative ? `
             <button class="btn-sync" ${syncing ? 'disabled' : ''} onclick="syncBrokerAccount('${conn.id}')">${syncing ? 'Syncing…' : 'Sync Now'}</button>
+          ` : ''}
+          ${isEaNative ? `
+            <button class="btn-secondary" style="padding:6px 12px;font-size:11px;" onclick="openBalanceHistoryModal('${conn.id}')">Balance History</button>
           ` : ''}
           ${conn.status !== 'disconnected' ? `
             <button class="btn-disconnect" onclick="disconnectBrokerAccount('${conn.id}')">Disconnect</button>
@@ -3152,16 +3406,26 @@ window.removeBrokerConnection = removeBrokerConnection;
 
 // ---- CONNECT ACCOUNT MODAL ----
 function openConnectAccountModal() {
-  connectModalState = { brokerId: null, accountType: 'real', submitting: false, error: null };
+  connectModalState = { brokerId: null, accountType: 'real', connectionMethod: 'ea', submitting: false, error: null };
+  eaStopPairingPoll();
+  eaPairingState = { connectionId: null, code: null, expiresAt: null, status: 'idle', error: null };
   renderConnectAccountModal();
 }
 window.openConnectAccountModal = openConnectAccountModal;
 
 function closeConnectAccountModal() {
+  eaStopPairingPoll();
   const overlay = document.getElementById('connectModalOverlay');
   if (overlay) overlay.remove();
 }
 window.closeConnectAccountModal = closeConnectAccountModal;
+
+function selectConnectionMethod(method) {
+  connectModalState.connectionMethod = method;
+  connectModalState.error = null;
+  renderConnectAccountModal();
+}
+window.selectConnectionMethod = selectConnectionMethod;
 
 function renderConnectAccountModal() {
   const selectedBroker = BROKER_CATALOG.find(b => b.id === connectModalState.brokerId);
@@ -3196,30 +3460,44 @@ function renderConnectAccountModal() {
               <button class="${connectModalState.accountType === 'real' ? 'selected real' : ''}" onclick="selectConnectAccountType('real')">Real Account</button>
             </div>
 
+            ${selectedBroker.id === 'mt5' ? `
+              <h3 style="margin-top:14px;">Connection Method</h3>
+              <div class="connection-method-toggle">
+                <button class="${connectModalState.connectionMethod === 'ea' ? 'selected' : ''}" onclick="selectConnectionMethod('ea')">
+                  EA — Read-Only <span class="method-tag recommended">Recommended</span>
+                </button>
+                <button class="disabled" disabled title="Temporarily unavailable — our MetaApi plan is out of capacity. Use the EA method instead, it works today and never needs your MT5 password.">
+                  Password (MetaApi) <span class="method-tag unavailable">Unavailable</span>
+                </button>
+              </div>
+            ` : ''}
+
             <div class="field">
               <label>Account Nickname</label>
-              <input type="text" id="connectAccountLabel" placeholder="e.g. Exness Real — Main">
+              <input type="text" id="connectAccountLabel" placeholder="e.g. Exness Real — Main" ${eaPairingState.status !== 'idle' ? 'disabled' : ''}>
             </div>
             <div class="field">
               <label>Broker Name</label>
-              <input type="text" id="connectBrokerName" placeholder="e.g. Exness">
+              <input type="text" id="connectBrokerName" placeholder="e.g. Exness" ${eaPairingState.status !== 'idle' ? 'disabled' : ''}>
             </div>
 
-            ${credentialFields.map(f => `
-              <div class="field">
-                <label>${aaEsc(f.label)}</label>
-                <input type="${f.type}" id="connectCred_${f.key}" placeholder="${aaEsc(f.placeholder || '')}">
+            ${selectedBroker.id === 'mt5' && connectModalState.connectionMethod === 'ea' ? renderEaPairingSection() : `
+              ${credentialFields.map(f => `
+                <div class="field">
+                  <label>${aaEsc(f.label)}</label>
+                  <input type="${f.type}" id="connectCred_${f.key}" placeholder="${aaEsc(f.placeholder || '')}">
+                </div>
+              `).join('')}
+
+              <p class="broker-connect-note">Use your broker's <strong>investor password</strong> if you have one — it grants read-only access, so Wardstone can sync your data but can never place, modify, or close a trade with it.</p>
+
+              ${connectModalState.error ? `<div class="broker-connect-error">${aaEsc(connectModalState.error)}</div>` : ''}
+
+              <div class="modal-actions">
+                <button class="btn-secondary" onclick="closeConnectAccountModal()">Cancel</button>
+                <button class="btn-primary" ${connectModalState.submitting ? 'disabled' : ''} onclick="submitConnectAccount()">${connectModalState.submitting ? 'Connecting…' : 'Connect Account'}</button>
               </div>
-            `).join('')}
-
-            <p class="broker-connect-note">Use your broker's <strong>investor password</strong> if you have one — it grants read-only access, so Wardstone can sync your data but can never place, modify, or close a trade with it.</p>
-
-            ${connectModalState.error ? `<div class="broker-connect-error">${aaEsc(connectModalState.error)}</div>` : ''}
-
-            <div class="modal-actions">
-              <button class="btn-secondary" onclick="closeConnectAccountModal()">Cancel</button>
-              <button class="btn-primary" ${connectModalState.submitting ? 'disabled' : ''} onclick="submitConnectAccount()">${connectModalState.submitting ? 'Connecting…' : 'Connect Account'}</button>
-            </div>
+            `}
           </div>
         ` : ''}
       </div>
@@ -3231,6 +3509,77 @@ function renderConnectAccountModal() {
   document.getElementById('connectModalOverlay').addEventListener('click', (e) => {
     if (e.target.id === 'connectModalOverlay') closeConnectAccountModal();
   });
+}
+
+function renderEaPairingSection() {
+  if (eaPairingState.status === 'idle') {
+    return `
+      <p class="broker-connect-note">
+        The Wardstone Sync Agent is a small, read-only tool that runs inside your MT5 terminal.
+        It never opens, modifies, or closes trades — it only reads your positions and pushes them
+        to Wardstone. Your MT5 login and password are never sent to Wardstone at all with this method.
+      </p>
+      ${connectModalState.error ? `<div class="broker-connect-error">${aaEsc(connectModalState.error)}</div>` : ''}
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeConnectAccountModal()">Cancel</button>
+        <button class="btn-primary" ${connectModalState.submitting ? 'disabled' : ''} onclick="startEaPairing()">${connectModalState.submitting ? 'Preparing…' : 'Generate Pairing Code'}</button>
+      </div>
+    `;
+  }
+
+  if (eaPairingState.status === 'generating') {
+    return `<p class="broker-connect-note">Generating a new code…</p>`;
+  }
+
+  if (eaPairingState.status === 'waiting') {
+    const secondsLeft = eaPairingSecondsLeft();
+    const mins = Math.floor(secondsLeft / 60);
+    const secs = String(secondsLeft % 60).padStart(2, '0');
+    return `
+      <div class="pairing-code-box">
+        <div class="pairing-code-label">Pairing Code</div>
+        <div class="pairing-code-value">${aaEsc(eaPairingState.code)}</div>
+        <button class="btn-secondary" id="eaCopyCodeBtn" onclick="eaCopyPairingCode()">Copy</button>
+      </div>
+      <ol class="pairing-steps">
+        <li>Open MT5, attach <strong>WardstoneSyncAgent</strong> to any chart.</li>
+        <li>In the Inputs tab, paste this code into <strong>InpPairingCode</strong>.</li>
+        <li>Click OK — this page updates automatically once it connects.</li>
+      </ol>
+      <div class="pairing-waiting-row">
+        <span class="pairing-spinner"></span>
+        <span>Waiting for the EA to connect… expires in ${mins}:${secs}</span>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeConnectAccountModal()">Close</button>
+      </div>
+    `;
+  }
+
+  if (eaPairingState.status === 'success') {
+    return `
+      <div class="pairing-success-row">✓ Connected — your EA is now syncing.</div>
+    `;
+  }
+
+  if (eaPairingState.status === 'expired') {
+    return `
+      <div class="broker-connect-error">This code expired before the EA connected. Generate a new one and try again.</div>
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeConnectAccountModal()">Cancel</button>
+        <button class="btn-primary" onclick="eaRegenerateCode()">Generate New Code</button>
+      </div>
+    `;
+  }
+
+  // 'error'
+  return `
+    <div class="broker-connect-error">${aaEsc(eaPairingState.error || 'Something went wrong.')}</div>
+    <div class="modal-actions">
+      <button class="btn-secondary" onclick="closeConnectAccountModal()">Cancel</button>
+      <button class="btn-primary" onclick="eaRegenerateCode()">Try Again</button>
+    </div>
+  `;
 }
 
 function selectConnectBroker(brokerId) {
